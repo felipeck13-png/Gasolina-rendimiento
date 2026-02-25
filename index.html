@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GasControl Pro - Rendimiento y Gastos</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --secondary: #10b981;
+            --danger: #ef4444;
+            --dark: #1f2937;
+            --light: #f3f4f6;
+        }
+        body { font-family: 'Inter', system-ui, sans-serif; background: var(--light); color: var(--dark); margin: 0; padding: 20px; }
+        .card { max-width: 900px; margin: 0 auto; background: white; padding: 2rem; border-radius: 1rem; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); }
+        h1 { text-align: center; color: var(--primary); margin-bottom: 2rem; }
+        
+        /* Formulario */
+        .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem; margin-bottom: 2rem; }
+        .input-group { display: flex; flex-direction: column; }
+        label { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.5rem; }
+        input { padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-size: 1rem; }
+        
+        /* Botones */
+        .actions { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 2rem; }
+        button { flex: 1; padding: 0.75rem; border: none; border-radius: 0.5rem; font-weight: bold; cursor: pointer; transition: all 0.2s; color: white; min-width: 150px; }
+        .btn-add { background: var(--primary); }
+        .btn-add:hover { background: #1d4ed8; }
+        .btn-excel { background: var(--secondary); }
+        .btn-delete { background: var(--danger); }
+
+        /* Gráfica y Tabla */
+        .chart-container { position: relative; height: 300px; margin-bottom: 3rem; }
+        .table-wrapper { overflow-x: auto; border-radius: 0.5rem; border: 1px solid #e5e7eb; }
+        table { width: 100%; border-collapse: collapse; background: white; }
+        th { background: #f9fafb; padding: 1rem; text-align: left; font-size: 0.75rem; text-transform: uppercase; color: #6b7280; }
+        td { padding: 1rem; border-top: 1px solid #e5e7eb; font-size: 0.9rem; }
+        .badge { background: #dcfce7; color: #166534; padding: 0.25rem 0.5rem; border-radius: 0.25rem; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>⛽ GasControl Pro</h1>
+
+    <form id="gasForm" class="grid-form">
+        <div class="input-group">
+            <label>Kilómetros Recorridos</label>
+            <input type="number" id="km" step="any" placeholder="Ej: 450" required>
+        </div>
+        <div class="input-group">
+            <label>Litros Cargados</label>
+            <input type="number" id="litros" step="any" placeholder="Ej: 35" required>
+        </div>
+        <div class="input-group">
+            <label>Precio por Litro ($)</label>
+            <input type="number" id="precio" step="any" placeholder="Ej: 24.50" required>
+        </div>
+        <button type="submit" class="btn-add">Calcular y Guardar</button>
+    </form>
+
+    <div class="chart-container">
+        <canvas id="rendimientoChart"></canvas>
+    </div>
+
+    <div class="actions">
+        <button onclick="exportarCSV()" class="btn-excel">📥 Descargar Excel (CSV)</button>
+        <button onclick="borrarHistorial()" class="btn-delete">🗑️ Borrar Historial</button>
+    </div>
+
+    <div class="table-wrapper">
+        <table id="historialTable">
+            <thead>
+                <tr>
+                    <th>Fecha</th>
+                    <th>Km</th>
+                    <th>Litros</th>
+                    <th>Precio L.</th>
+                    <th>Total Pagado</th>
+                    <th>Rendimiento</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let chart;
+    const form = document.getElementById('gasForm');
+    const tableBody = document.querySelector('#historialTable tbody');
+
+    // Inicializar App
+    window.onload = () => {
+        actualizarInterfaz();
+    };
+
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        
+        const km = parseFloat(document.getElementById('km').value);
+        const litros = parseFloat(document.getElementById('litros').value);
+        const precio = parseFloat(document.getElementById('precio').value);
+
+        const registro = {
+            id: Date.now(),
+            fecha: new Date().toLocaleDateString() + ' ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
+            km: km,
+            litros: litros,
+            precio: precio,
+            total: (litros * precio).toFixed(2),
+            rendimiento: (km / litros).toFixed(2)
+        };
+
+        const historial = JSON.parse(localStorage.getItem('gas_logs')) || [];
+        historial.push(registro);
+        localStorage.setItem('gas_logs', JSON.stringify(historial));
+
+        form.reset();
+        actualizarInterfaz();
+    });
+
+    function actualizarInterfaz() {
+        const historial = JSON.parse(localStorage.getItem('gas_logs')) || [];
+        
+        // Dibujar Tabla (Invertida para ver lo más reciente arriba)
+        tableBody.innerHTML = [...historial].reverse().map(reg => `
+            <tr>
+                <td>${reg.fecha}</td>
+                <td>${reg.km} km</td>
+                <td>${reg.litros} L</td>
+                <td>$${reg.precio}</td>
+                <td><strong>$${reg.total}</strong></td>
+                <td><span class="badge">${reg.rendimiento} km/L</span></td>
+            </tr>
+        `).join('');
+
+        actualizarGrafica(historial);
+    }
+
+    function actualizarGrafica(datos) {
+        const ctx = document.getElementById('rendimientoChart').getContext('2d');
+        const labels = datos.map(d => d.fecha.split(' ')[0]);
+        const valores = datos.map(d => d.rendimiento);
+
+        if (chart) chart.destroy();
+
+        chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Rendimiento (km/L)',
+                    data: valores,
+                    borderColor: '#2563eb',
+                    backgroundColor: 'rgba(37, 99, 235, 0.1)',
+                    borderWidth: 3,
+                    fill: true,
+                    tension: 0.4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: true, position: 'top' }
+                },
+                scales: {
+                    y: { beginAtZero: false, grid: { display: false } },
+                    x: { grid: { display: false } }
+                }
+            }
+        });
+    }
+
+    function exportarCSV() {
+        const historial = JSON.parse(localStorage.getItem('gas_logs')) || [];
+        if (historial.length === 0) return alert("No hay datos para exportar");
+
+        let contenido = "Fecha,Kilometros,Litros,Precio por Litro,Total Pagado,Rendimiento (km/L)\n";
+        historial.forEach(r => {
+            contenido += `${r.fecha},${r.km},${r.litros},${r.precio},${r.total},${r.rendimiento}\n`;
+        });
+
+        const blob = new Blob([contenido], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(blob);
+        link.setAttribute("href", url);
+        link.setAttribute("download", "reporte_gasolina.csv");
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    function borrarHistorial() {
+        if (confirm("¿Seguro que quieres borrar todo el historial?")) {
+            localStorage.removeItem('gas_logs');
+            actualizarInterfaz();
+        }
+    }
+</script>
+
+</body>
+</html>
